@@ -1,0 +1,7 @@
+CREATE TABLE IF NOT EXISTS schema_migrations (
+
+    version VARCHAR(50) PRIMARY KEY,
+
+    executed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+
+);
