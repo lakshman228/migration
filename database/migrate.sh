@@ -2,47 +2,127 @@
 
 set -e
 
+##############################################
+# Database Configuration
+##############################################
 
-DB_URL="postgresql://postgres:postgres@localhost:5433/employee_db"
+DB_HOST="localhost"
+DB_PORT="5433"
+DB_NAME="employee_db"
+DB_USER="postgres"
+DB_PASSWORD="postgres"
 
+export PGPASSWORD=$DB_PASSWORD
 
-echo "Creating migration table..."
+echo "==========================================="
+echo " Employee Database Migration"
+echo "==========================================="
 
-psql "$DB_URL" \
--f migrations/V000__migration_table.sql
+##############################################
+# Database Connectivity
+##############################################
 
+echo "Checking database connection..."
 
+pg_isready \
+-h ${DB_HOST} \
+-p ${DB_PORT} \
+-U ${DB_USER}
 
-for file in migrations/V*.sql
+echo "Database is reachable"
+
+##############################################
+# Create Migration Table
+##############################################
+
+echo "Checking schema_migrations table..."
+
+psql \
+-h ${DB_HOST} \
+-p ${DB_PORT} \
+-U ${DB_USER} \
+-d ${DB_NAME} <<EOF
+
+CREATE TABLE IF NOT EXISTS schema_migrations(
+
+version VARCHAR(255) PRIMARY KEY,
+
+executed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+
+);
+
+EOF
+
+echo "Migration table ready"
+
+##############################################
+# Execute Pending Migrations
+##############################################
+
+echo "Searching migration files..."
+
+for FILE in $(find migrations -type f -name "*.sql" | sort)
 do
 
-    VERSION=$(basename "$file")
+VERSION=$(basename "$FILE")
 
+COUNT=$(psql \
+-h ${DB_HOST} \
+-p ${DB_PORT} \
+-U ${DB_USER} \
+-d ${DB_NAME} \
+-t \
+-c "SELECT COUNT(*) FROM schema_migrations WHERE version='${VERSION}';" | xargs)
 
-    EXISTS=$(psql "$DB_URL" -tAc \
-    "select count(*) from schema_migrations where version='$VERSION'")
+if [ "$COUNT" = "1" ]
+then
 
+echo "Skipping ${VERSION}"
 
-    if [ "$EXISTS" = "0" ]
-    then
+continue
 
-        echo "Running migration $VERSION"
+fi
 
+echo "-------------------------------------------"
+echo "Running ${VERSION}"
+echo "-------------------------------------------"
 
-        psql "$DB_URL" -f "$file"
+psql \
+-v ON_ERROR_STOP=1 \
+-h ${DB_HOST} \
+-p ${DB_PORT} \
+-U ${DB_USER} \
+-d ${DB_NAME} \
+-f ${FILE}
 
+psql \
+-h ${DB_HOST} \
+-p ${DB_PORT} \
+-U ${DB_USER} \
+-d ${DB_NAME} \
+-c "INSERT INTO schema_migrations(version) VALUES('${VERSION}');"
 
-        psql "$DB_URL" \
-        -c "insert into schema_migrations(version) values('$VERSION');"
-
-    else
-
-        echo "$VERSION already executed"
-
-    fi
-
+echo "${VERSION} completed"
 
 done
 
+##############################################
+# Summary
+##############################################
 
-echo "Migration completed"
+echo
+echo "==========================================="
+echo "Migration Summary"
+echo "==========================================="
+
+psql \
+-h ${DB_HOST} \
+-p ${DB_PORT} \
+-U ${DB_USER} \
+-d ${DB_NAME} \
+-c "SELECT * FROM schema_migrations ORDER BY executed_at;"
+
+echo
+echo "==========================================="
+echo "All migrations completed successfully"
+echo "==========================================="
